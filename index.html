@@ -1,0 +1,2215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#2563eb" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="PDF工坊" />
+  <title>PDF 与图片工坊 v4 — 本地离线版</title>
+
+  <!-- 独立图标与外部 PWA Manifest -->
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="manifest" href="./manifest.json" />
+
+  <!-- 核心依赖库（与 sw.js 预缓存清单严格一一对应） -->
+  <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-2: #f8fafc;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --text-muted: #64748b;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --primary-soft: rgba(37, 99, 235, 0.12);
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.12);
+      --warning: #d97706;
+      --warning-soft: rgba(217, 119, 6, 0.14);
+      --success: #16a34a;
+      --success-soft: rgba(22, 163, 74, 0.14);
+      --shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+      --radius: 12px;
+    }
+
+    [data-theme="dark"] {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1e293b;
+      --border: #273449;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --primary-soft: rgba(59, 130, 246, 0.18);
+      --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.18);
+      --warning: #f59e0b;
+      --warning-soft: rgba(245, 158, 11, 0.2);
+      --success: #22c55e;
+      --success-soft: rgba(34, 197, 94, 0.18);
+      --shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 16px;
+      padding-top: max(10px, env(safe-area-inset-top));
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 16px;
+    }
+
+    .brand-tag {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .sw-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .sw-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--warning);
+    }
+
+    .sw-badge.ready .sw-dot { background: var(--success); }
+    .sw-badge.ready { color: var(--success); border-color: var(--success-soft); background: var(--success-soft); }
+    .sw-badge.offline .sw-dot { background: var(--primary); }
+    .sw-badge.offline { color: var(--primary); border-color: var(--primary-soft); background: var(--primary-soft); }
+    .sw-badge.update .sw-dot { background: var(--warning); }
+    .sw-badge.update { color: var(--warning); border-color: var(--warning-soft); background: var(--warning-soft); }
+
+    button, select, input[type="text"], input[type="number"] {
+      font: inherit;
+      color: inherit;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 13px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, transform 0.08s;
+      user-select: none;
+    }
+
+    .btn:hover:not(:disabled) { background: var(--surface-2); border-color: var(--primary); }
+    .btn:active:not(:disabled) { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+
+    .btn-danger {
+      color: var(--danger);
+      border-color: var(--danger-soft);
+      background: var(--danger-soft);
+    }
+    .btn-danger:hover:not(:disabled) { background: var(--danger); color: #fff; border-color: var(--danger); }
+
+    .btn-sm { padding: 5px 9px; font-size: 12px; border-radius: 7px; }
+
+    main {
+      flex: 1;
+      max-width: 1440px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 16px;
+      display: grid;
+      grid-template-columns: 1fr 330px;
+      gap: 16px;
+      align-items: start;
+    }
+
+    @media (max-width: 980px) {
+      main { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 16px;
+    }
+
+    .drop-zone {
+      border: 2px dashed var(--border);
+      border-radius: var(--radius);
+      background: var(--surface-2);
+      padding: 22px 16px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.18s, background 0.18s;
+      margin-bottom: 14px;
+    }
+
+    .drop-zone.drag-over {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    .drop-zone h2 { margin: 0 0 6px; font-size: 15px; }
+    .drop-zone p { margin: 0; font-size: 12px; color: var(--text-muted); }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .toolbar-group {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .stats-pill {
+      font-size: 12px;
+      color: var(--text-muted);
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+    }
+
+    .page-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+      gap: 14px;
+    }
+
+    @media (max-width: 520px) {
+      .page-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 44px 16px;
+      color: var(--text-muted);
+      font-size: 14px;
+    }
+
+    .page-card {
+      position: relative;
+      background: var(--surface-2);
+      border: 2px solid var(--border);
+      border-radius: 11px;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      transition: border-color 0.15s, box-shadow 0.15s;
+      touch-action: manipulation;
+    }
+
+    .page-card.selected {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px var(--primary-soft);
+    }
+
+    .page-card.has-split { border-right: 4px dashed var(--warning); }
+
+    .sortable-ghost {
+      opacity: 0.35;
+      border-style: dashed;
+      border-color: var(--primary);
+    }
+
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+    }
+
+    .card-index {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-weight: 700;
+    }
+
+    .card-index input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--primary);
+      cursor: pointer;
+    }
+
+    .card-type-tag {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .thumb-box {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 3 / 4;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      cursor: grab;
+    }
+
+    .thumb-box:active { cursor: grabbing; }
+
+    .thumb-box canvas,
+    .thumb-box img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      display: block;
+      transition: transform 0.2s ease;
+    }
+
+    .thumb-placeholder {
+      font-size: 11px;
+      color: var(--text-muted);
+      padding: 6px;
+      text-align: center;
+    }
+
+    .rot-badge {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 5px;
+      border-radius: 5px;
+      background: rgba(15, 23, 42, 0.72);
+      color: #fff;
+    }
+
+    .split-ribbon {
+      font-size: 11px;
+      font-weight: 600;
+      text-align: center;
+      padding: 3px 6px;
+      border-radius: 6px;
+      background: var(--warning-soft);
+      color: var(--warning);
+      border: 1px dashed var(--warning);
+    }
+
+    .card-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .card-actions {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 4px;
+    }
+
+    .card-btn {
+      padding: 5px 0;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 12px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .card-btn:hover { border-color: var(--primary); background: var(--primary-soft); }
+    .card-btn.active-split { background: var(--warning); color: #fff; border-color: var(--warning); }
+    .card-btn.del:hover { background: var(--danger); color: #fff; border-color: var(--danger); }
+
+    .card-move-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+    }
+
+    .card-move-btn {
+      padding: 3px 0;
+      font-size: 11px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-muted);
+      cursor: pointer;
+    }
+
+    .card-move-btn:hover { border-color: var(--primary); color: var(--primary); }
+
+    .sidebar {
+      position: sticky;
+      top: 68px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .section-title { margin: 0 0 10px; font-size: 14px; font-weight: 700; }
+
+    .mode-list { display: flex; flex-direction: column; gap: 6px; }
+
+    .mode-option {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 10px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      cursor: pointer;
+      font-size: 13px;
+      background: var(--surface-2);
+    }
+
+    .mode-option:has(input:checked) {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+      font-weight: 600;
+    }
+
+    .mode-option input { accent-color: var(--primary); }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-top: 10px;
+    }
+
+    .field label {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .field input[type="text"],
+    .field input[type="number"],
+    .field select {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      font-size: 13px;
+    }
+
+    .inline-check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      cursor: pointer;
+      margin-top: 8px;
+    }
+
+    .inline-check input { accent-color: var(--primary); width: 16px; height: 16px; }
+
+    .sub-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 6px;
+    }
+
+    .info-box {
+      font-size: 12px;
+      color: var(--text-muted);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-top: 8px;
+      line-height: 1.5;
+    }
+
+    .action-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    .action-stack .btn { width: 100%; padding: 11px; font-size: 14px; }
+
+    .hidden { display: none !important; }
+
+    /* 全平台 Canvas 滚动预览弹窗 */
+    .preview-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(2, 6, 23, 0.92);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .preview-header {
+      background: #0f172a;
+      color: #f8fafc;
+      border-bottom: 1px solid #1e293b;
+      padding: 10px 14px;
+      padding-top: max(10px, env(safe-area-inset-top));
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .preview-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .preview-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .preview-controls select {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      border-radius: 7px;
+      padding: 5px 8px;
+      font-size: 12px;
+    }
+
+    .preview-scroll {
+      flex: 1;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 18px 12px 48px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .preview-page-slot {
+      width: 100%;
+      max-width: 820px;
+      background: #1e293b;
+      border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .preview-page-slot canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      background: #ffffff;
+    }
+
+    .preview-page-label {
+      position: absolute;
+      bottom: 8px;
+      right: 10px;
+      background: rgba(15, 23, 42, 0.76);
+      color: #fff;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      pointer-events: none;
+    }
+
+    .progress-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 120;
+      background: rgba(15, 23, 42, 0.65);
+      backdrop-filter: blur(3px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .progress-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px 24px;
+      width: min(360px, 100%);
+      box-shadow: var(--shadow);
+      text-align: center;
+    }
+
+    .progress-bar {
+      width: 100%;
+      height: 8px;
+      background: var(--surface-2);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 12px;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--primary);
+      transition: width 0.15s ease;
+    }
+
+    .toast-container {
+      position: fixed;
+      bottom: max(18px, env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 150;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+      width: min(92vw, 420px);
+    }
+
+    .toast {
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      text-align: center;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+      animation: fadeUp 0.2s ease;
+    }
+
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>📄 PDF 与图片工坊</span>
+      <span id="appVersionBadge" class="brand-tag" title="页面与 Service Worker 同步版本号">v4.1.0</span>
+    </div>
+    <div class="header-right">
+      <div id="swStatusBadge" class="sw-badge" title="Service Worker 离线缓存状态">
+        <span class="sw-dot"></span>
+        <span id="swStatusText">正在检测离线缓存...</span>
+      </div>
+      <button id="installPwaBtn" class="btn btn-primary btn-sm hidden" type="button">📲 安装到桌面</button>
+      <button id="forceRefreshBtn" class="btn btn-sm" type="button" title="检查新版本或清空缓存后强制刷新">🔄 刷新版本</button>
+      <button id="themeToggleBtn" class="btn btn-sm" type="button">🌓 主题</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="panel">
+      <div id="dropZone" class="drop-zone" role="button" tabindex="0" aria-label="点击或拖拽上传 PDF 与图片">
+        <h2>点击选择或拖拽 PDF / 图片到此处</h2>
+        <p>支持批量导入 PDF、PNG、JPG、WebP、BMP、GIF，支持 Ctrl+V 粘贴剪贴板图片 · 100% 本地处理零上传</p>
+        <input id="fileInput" type="file" multiple accept=".pdf,application/pdf,image/*" class="hidden" />
+      </div>
+
+      <div class="toolbar">
+        <div class="toolbar-group">
+          <button id="addMoreBtn" class="btn btn-primary btn-sm" type="button">＋ 添加文件</button>
+          <button id="selectAllBtn" class="btn btn-sm" type="button">全选</button>
+          <button id="invertSelectBtn" class="btn btn-sm" type="button">反选</button>
+          <button id="rotateSelectedBtn" class="btn btn-sm" type="button">↻ 旋转选中</button>
+          <button id="deleteSelectedBtn" class="btn btn-danger btn-sm" type="button">🗑 删除选中</button>
+          <button id="sortNameBtn" class="btn btn-sm" type="button">🔤 按文件名排序</button>
+          <button id="clearAllBtn" class="btn btn-sm" type="button">清空全部</button>
+        </div>
+        <div id="statsSummary" class="stats-pill">共 0 页 · 已选 0 页</div>
+      </div>
+
+      <div id="emptyState" class="empty-state">
+        尚未添加任何页面。导入 PDF 或图片后，可拖拽排序、单页旋转、点击 ✂️ 设置拆分线，或点击 👁 使用全平台 Canvas 预览。
+      </div>
+
+      <div id="pageGrid" class="page-grid"></div>
+    </section>
+
+    <aside class="panel sidebar">
+      <div>
+        <h3 class="section-title">1. 导出与拆分模式</h3>
+        <div class="mode-list" id="exportModeGroup">
+          <label class="mode-option">
+            <input type="radio" name="exportMode" value="merge" checked />
+            <span>合并导出为单个 PDF</span>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="exportMode" value="split-lines" />
+            <span>按页面 ✂️ 拆分线导出（ZIP）</span>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="exportMode" value="split-range" />
+            <span>按自定义页码范围拆分（ZIP）</span>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="exportMode" value="split-every" />
+            <span>按固定每 N 页拆分（ZIP）</span>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="exportMode" value="to-images" />
+            <span>将页面导出为图片包（ZIP）</span>
+          </label>
+        </div>
+
+        <div id="linesGroup" class="info-box hidden">
+          点击任意页面卡片下方的 <strong>✂️</strong> 按钮可在该页之后插入拆分线。<br />
+          <strong id="splitLinesInfo">当前拆分点：0 个（将导出 1 份）</strong>
+        </div>
+
+        <div id="rangeGroup" class="field hidden">
+          <label for="splitRangeInput">页码范围（用逗号分隔多份，支持 end）</label>
+          <input id="splitRangeInput" type="text" placeholder="例如：1-3, 4-5, 6-end" value="1-1" />
+        </div>
+
+        <div id="everyGroup" class="field hidden">
+          <label for="splitEveryInput">每份包含页数</label>
+          <input id="splitEveryInput" type="number" min="1" value="2" />
+        </div>
+
+        <div id="imageExportGroup" class="hidden">
+          <div class="sub-grid">
+            <div class="field">
+              <label for="imgFormatSelect">图片格式</label>
+              <select id="imgFormatSelect">
+                <option value="image/png">PNG（无损）</option>
+                <option value="image/jpeg">JPG（体积小）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="imgScaleSelect">清晰度倍率</label>
+              <select id="imgScaleSelect">
+                <option value="1.5">标准 1.5x</option>
+                <option value="2" selected>高清 2.0x</option>
+                <option value="2.5">超清 2.5x</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="pdfOptionsBlock">
+        <h3 class="section-title">2. PDF 排版与页码</h3>
+
+        <div class="field" style="margin-top:0;">
+          <label for="imgPageSize">图片转 PDF 页面尺寸</label>
+          <select id="imgPageSize">
+            <option value="fit" selected>自适应图片原始比例（推荐）</option>
+            <option value="a4">统一适应 A4 纸张（居中留白）</option>
+          </select>
+        </div>
+
+        <label class="inline-check">
+          <input id="pageNumToggle" type="checkbox" />
+          <span>为导出的 PDF 添加页码</span>
+        </label>
+
+        <div id="pageNumOptions" class="hidden">
+          <div class="field">
+            <label for="pageNumPos">页码位置</label>
+            <select id="pageNumPos">
+              <option value="bottom-center" selected>底部居中</option>
+              <option value="bottom-right">底部靠右</option>
+              <option value="top-right">顶部靠右</option>
+            </select>
+          </div>
+          <div class="sub-grid">
+            <div class="field">
+              <label for="pageNumStart">起始页码</label>
+              <input id="pageNumStart" type="number" min="1" value="1" />
+            </div>
+            <div class="field">
+              <label for="pageNumSize">字号 (pt)</label>
+              <input id="pageNumSize" type="number" min="8" max="28" value="11" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <h3 class="section-title">3. 输出与预览</h3>
+        <div class="field" style="margin-top:0;">
+          <label for="outputFilename">输出文件名前缀</label>
+          <input id="outputFilename" type="text" value="PDF工坊输出" />
+        </div>
+
+        <div class="action-stack">
+          <button id="previewPdfBtn" class="btn" type="button" disabled>👁 全屏滚动预览最终 PDF</button>
+          <button id="exportBtn" class="btn btn-primary" type="button" disabled>⬇ 立即生成并下载</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- v4 全平台 PDF.js Canvas 懒加载滚动预览器 -->
+  <div id="previewModal" class="preview-modal hidden" role="dialog" aria-modal="true">
+    <div class="preview-header">
+      <div class="preview-title-wrap">
+        <span id="previewTitle">PDF 预览</span>
+        <span id="previewPageIndicator" class="brand-tag" style="background:#1e293b;color:#93c5fd;">共 0 页</span>
+      </div>
+      <div class="preview-controls">
+        <select id="previewZoomSelect" title="预览缩放">
+          <option value="1">适中宽度</option>
+          <option value="1.35" selected>清晰宽度</option>
+          <option value="1.75">放大查看</option>
+        </select>
+        <button id="previewDownloadBtn" class="btn btn-primary btn-sm hidden" type="button">⬇ 下载此 PDF</button>
+        <button id="closePreviewBtn" class="btn btn-sm" style="background:#1e293b;color:#fff;border-color:#334155;" type="button">✕ 关闭</button>
+      </div>
+    </div>
+    <div id="previewScrollContainer" class="preview-scroll"></div>
+  </div>
+
+  <div id="progressOverlay" class="progress-overlay hidden">
+    <div class="progress-card">
+      <div id="progressText" style="font-weight:600;font-size:14px;">正在处理...</div>
+      <div class="progress-bar">
+        <div id="progressBarFill" class="progress-fill"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // ★ 自定义前端版本号（建议与 sw.js 的 APP_VERSION 同步更新）
+      const APP_VERSION = 'v4.1.0';
+      const PDFJS_WORKER_URL = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+
+      if (window.pdfjsLib) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
+      }
+
+      const IS_IOS_OR_IPAD = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+      const MAX_PREVIEW_DPR = IS_IOS_OR_IPAD ? 1.5 : Math.min(window.devicePixelRatio || 1, 2);
+      const MAX_THUMB_DPR = IS_IOS_OR_IPAD ? 1.25 : Math.min(window.devicePixelRatio || 1, 1.5);
+      const MAX_CANVAS_PIXELS = IS_IOS_OR_IPAD ? 4500000 : 12000000;
+
+      // ==========================================================
+      // 1. 版本号同步、强制刷新缓存与 PWA 桌面安装
+      // ==========================================================
+      const appVersionBadge = document.getElementById('appVersionBadge');
+      const swStatusBadge = document.getElementById('swStatusBadge');
+      const swStatusText = document.getElementById('swStatusText');
+      const installPwaBtn = document.getElementById('installPwaBtn');
+      const forceRefreshBtn = document.getElementById('forceRefreshBtn');
+
+      let swRegistration = null;
+      let deferredInstallPrompt = null;
+      let activeSwVersion = null;
+
+      appVersionBadge.textContent = APP_VERSION;
+
+      function updateOfflineStatusUI(state, text) {
+        swStatusBadge.classList.remove('ready', 'offline', 'update');
+        if (state) swStatusBadge.classList.add(state);
+        swStatusText.textContent = text;
+      }
+
+      function sendSwMessageWithReply(worker, payload, timeoutMs = 2000) {
+        return new Promise((resolve) => {
+          if (!worker) return resolve(null);
+          const channel = new MessageChannel();
+          const timer = setTimeout(() => resolve(null), timeoutMs);
+          channel.port1.onmessage = (evt) => {
+            clearTimeout(timer);
+            resolve(evt.data);
+          };
+          worker.postMessage(payload, [channel.port2]);
+        });
+      }
+
+      async function querySwVersion() {
+        const worker = navigator.serviceWorker.controller || (swRegistration && swRegistration.active);
+        const info = await sendSwMessageWithReply(worker, { type: 'GET_VERSION' });
+        if (info && info.version) {
+          activeSwVersion = info.version;
+          if (activeSwVersion !== APP_VERSION) {
+            appVersionBadge.textContent = `${APP_VERSION} (缓存 ${activeSwVersion})`;
+            updateOfflineStatusUI('update', `检测到新版本 ${APP_VERSION}，点击刷新`);
+          } else {
+            appVersionBadge.textContent = activeSwVersion;
+          }
+        }
+      }
+
+      async function registerServiceWorker() {
+        if (!('serviceWorker' in navigator)) {
+          updateOfflineStatusUI('', '浏览器不支持离线缓存');
+          return;
+        }
+        if (location.protocol === 'file:') {
+          updateOfflineStatusUI('', '本地文件模式（部署 HTTPS/localhost 启用离线）');
+          return;
+        }
+
+        try {
+          swRegistration = await navigator.serviceWorker.register('./sw.js', { scope: './' });
+
+          const refreshBadge = () => {
+            if (!navigator.onLine) {
+              updateOfflineStatusUI('offline', `离线运行 (${activeSwVersion || APP_VERSION})`);
+            } else if (navigator.serviceWorker.controller || swRegistration.active) {
+              updateOfflineStatusUI('ready', `离线已就绪 (${activeSwVersion || APP_VERSION})`);
+            } else {
+              updateOfflineStatusUI('', '正在写入离线缓存...');
+            }
+          };
+
+          refreshBadge();
+
+          swRegistration.addEventListener('updatefound', () => {
+            const newWorker = swRegistration.installing;
+            if (!newWorker) return;
+            updateOfflineStatusUI('update', '发现新版本，正在后台缓存...');
+            newWorker.addEventListener('statechange', () => {
+              if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                newWorker.postMessage({ type: 'SKIP_WAITING' });
+                showToast('新版本已缓存，点击顶部「刷新版本」即可生效');
+              }
+              if (newWorker.state === 'activated') {
+                querySwVersion().then(refreshBadge);
+              }
+            });
+          });
+
+          navigator.serviceWorker.ready.then(async () => {
+            await querySwVersion();
+            refreshBadge();
+          });
+
+          window.addEventListener('online', () => {
+            refreshBadge();
+            showToast('网络已恢复');
+          });
+          window.addEventListener('offline', () => {
+            refreshBadge();
+            showToast('已进入离线模式，所有功能可正常本地使用');
+          });
+        } catch (err) {
+          console.warn('SW 注册失败:', err);
+          updateOfflineStatusUI('', '离线缓存未激活');
+        }
+      }
+
+      // 强制清空离线缓存并拉取最新版（带断网保护）
+      forceRefreshBtn.addEventListener('click', async () => {
+        if (!navigator.onLine) {
+          showToast('当前处于离线状态，已阻止清空缓存以免断网后无法打开', 3500);
+          return;
+        }
+        if (location.protocol === 'file:') {
+          location.reload();
+          return;
+        }
+        const ok = confirm(`当前页面版本：${APP_VERSION}${activeSwVersion ? `\n当前缓存版本：${activeSwVersion}` : ''}\n\n确定清空旧离线缓存并强制拉取最新版本吗？`);
+        if (!ok) return;
+
+        showProgress('正在清理旧缓存并拉取最新版本...', 35);
+        try {
+          // 1. 通知 SW 清空缓存
+          const worker = navigator.serviceWorker.controller || (swRegistration && swRegistration.active);
+          if (worker) {
+            await sendSwMessageWithReply(worker, { type: 'CLEAR_CACHE' }, 2000);
+          }
+          // 2. 兜底直接清空 CacheStorage 中本项目缓存
+          if ('caches' in window) {
+            const keys = await caches.keys();
+            await Promise.all(
+              keys.filter((k) => k.startsWith('pdf-studio-')).map((k) => caches.delete(k))
+            );
+          }
+          // 3. 触发 SW 注销以便重载后重新安装最新版本
+          if (swRegistration) {
+            await swRegistration.unregister();
+          }
+          showProgress('缓存已重置，正在重载页面...', 90);
+          const cleanUrl = `${location.origin}${location.pathname}?refresh=${Date.now()}`;
+          location.replace(cleanUrl);
+        } catch (err) {
+          hideProgress();
+          console.error(err);
+          showToast('强制刷新失败，请尝试手动刷新页面');
+        }
+      });
+
+      // 捕获桌面端/Android PWA 安装事件
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredInstallPrompt = e;
+        installPwaBtn.classList.remove('hidden');
+      });
+
+      installPwaBtn.addEventListener('click', async () => {
+        if (!deferredInstallPrompt) return;
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === 'accepted') {
+          showToast('已创建桌面应用快捷方式');
+          installPwaBtn.classList.add('hidden');
+        }
+        deferredInstallPrompt = null;
+      });
+
+      window.addEventListener('appinstalled', () => {
+        installPwaBtn.classList.add('hidden');
+        deferredInstallPrompt = null;
+      });
+
+      // ==========================================================
+      // 2. 主题切换
+      // ==========================================================
+      const themeToggleBtn = document.getElementById('themeToggleBtn');
+      const savedTheme = localStorage.getItem('pdf_studio_theme');
+      if (savedTheme === 'dark' || (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+        document.documentElement.setAttribute('data-theme', 'dark');
+      }
+      themeToggleBtn.addEventListener('click', () => {
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const next = isDark ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', next);
+        localStorage.setItem('pdf_studio_theme', next);
+      });
+
+      // ==========================================================
+      // 3. 应用核心状态与 DOM 引用
+      // ==========================================================
+      let nextSourceId = 1;
+      let nextPageUid = 1;
+      const sources = new Map();
+      let pages = [];
+
+      const thumbQueue = [];
+      let activeThumbRenders = 0;
+      const MAX_CONCURRENT_THUMBS = IS_IOS_OR_IPAD ? 1 : 2;
+
+      let previewPdfDoc = null;
+      let previewPdfBytes = null;
+      let previewObserver = null;
+      let previewRenderToken = 0;
+
+      const dropZone = document.getElementById('dropZone');
+      const fileInput = document.getElementById('fileInput');
+      const addMoreBtn = document.getElementById('addMoreBtn');
+      const selectAllBtn = document.getElementById('selectAllBtn');
+      const invertSelectBtn = document.getElementById('invertSelectBtn');
+      const rotateSelectedBtn = document.getElementById('rotateSelectedBtn');
+      const deleteSelectedBtn = document.getElementById('deleteSelectedBtn');
+      const sortNameBtn = document.getElementById('sortNameBtn');
+      const clearAllBtn = document.getElementById('clearAllBtn');
+      const statsSummary = document.getElementById('statsSummary');
+      const emptyState = document.getElementById('emptyState');
+      const pageGrid = document.getElementById('pageGrid');
+
+      const linesGroup = document.getElementById('linesGroup');
+      const splitLinesInfo = document.getElementById('splitLinesInfo');
+      const rangeGroup = document.getElementById('rangeGroup');
+      const splitRangeInput = document.getElementById('splitRangeInput');
+      const everyGroup = document.getElementById('everyGroup');
+      const splitEveryInput = document.getElementById('splitEveryInput');
+      const imageExportGroup = document.getElementById('imageExportGroup');
+      const imgFormatSelect = document.getElementById('imgFormatSelect');
+      const imgScaleSelect = document.getElementById('imgScaleSelect');
+      const pdfOptionsBlock = document.getElementById('pdfOptionsBlock');
+      const imgPageSize = document.getElementById('imgPageSize');
+      const pageNumToggle = document.getElementById('pageNumToggle');
+      const pageNumOptions = document.getElementById('pageNumOptions');
+      const pageNumPos = document.getElementById('pageNumPos');
+      const pageNumStart = document.getElementById('pageNumStart');
+      const pageNumSize = document.getElementById('pageNumSize');
+      const outputFilename = document.getElementById('outputFilename');
+      const previewPdfBtn = document.getElementById('previewPdfBtn');
+      const exportBtn = document.getElementById('exportBtn');
+
+      const previewModal = document.getElementById('previewModal');
+      const previewTitle = document.getElementById('previewTitle');
+      const previewPageIndicator = document.getElementById('previewPageIndicator');
+      const previewZoomSelect = document.getElementById('previewZoomSelect');
+      const previewDownloadBtn = document.getElementById('previewDownloadBtn');
+      const closePreviewBtn = document.getElementById('closePreviewBtn');
+      const previewScrollContainer = document.getElementById('previewScrollContainer');
+
+      const progressOverlay = document.getElementById('progressOverlay');
+      const progressText = document.getElementById('progressText');
+      const progressBarFill = document.getElementById('progressBarFill');
+      const toastContainer = document.getElementById('toastContainer');
+
+      // ==========================================================
+      // 4. 辅助函数与快捷方式启动参数解析
+      // ==========================================================
+      function showToast(msg, duration = 2600) {
+        const el = document.createElement('div');
+        el.className = 'toast';
+        el.textContent = msg;
+        toastContainer.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = '0';
+          el.style.transition = 'opacity 0.2s';
+          setTimeout(() => el.remove(), 220);
+        }, duration);
+      }
+
+      function showProgress(text, percent = 0) {
+        progressText.textContent = text;
+        progressBarFill.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+        progressOverlay.classList.remove('hidden');
+      }
+
+      function hideProgress() {
+        progressOverlay.classList.add('hidden');
+      }
+
+      function releaseCanvas(canvas) {
+        if (!canvas) return;
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+
+      function safeDownloadBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 15000);
+      }
+
+      function getCurrentExportMode() {
+        const checked = document.querySelector('input[name="exportMode"]:checked');
+        return checked ? checked.value : 'merge';
+      }
+
+      function syncExportModeUI() {
+        const mode = getCurrentExportMode();
+        linesGroup.classList.toggle('hidden', mode !== 'split-lines');
+        rangeGroup.classList.toggle('hidden', mode !== 'split-range');
+        everyGroup.classList.toggle('hidden', mode !== 'split-every');
+        imageExportGroup.classList.toggle('hidden', mode !== 'to-images');
+        pdfOptionsBlock.classList.toggle('hidden', mode === 'to-images');
+      }
+
+      function applyShortcutParams() {
+        const params = new URLSearchParams(location.search);
+        const mode = params.get('mode');
+        const modeNames = {
+          'merge': '合并导出为单个 PDF',
+          'split-lines': '按页面拆分线导出',
+          'split-range': '按自定义页码范围拆分',
+          'split-every': '按固定页数拆分',
+          'to-images': 'PDF 导出为图片包'
+        };
+
+        if (mode && modeNames[mode]) {
+          const targetRadio = document.querySelector(`input[name="exportMode"][value="${mode}"]`);
+          if (targetRadio) {
+            targetRadio.checked = true;
+            syncExportModeUI();
+            showToast(`快捷方式已启动：${modeNames[mode]}`);
+          }
+        }
+
+        // 清理临时 ?refresh= 参数保持地址栏整洁
+        if (params.has('refresh')) {
+          params.delete('refresh');
+          const nextSearch = params.toString();
+          history.replaceState(null, '', `${location.pathname}${nextSearch ? '?' + nextSearch : ''}`);
+          showToast(`已成功刷新至最新版本 (${APP_VERSION})`);
+        }
+      }
+
+      function getSanitizedBaseName() {
+        const raw = (outputFilename.value || 'PDF工坊输出').trim();
+        return raw.replace(/[\\/:*?"<>|]/g, '_') || 'PDF工坊输出';
+      }
+
+      function clampScaleForCanvas(width, height, desiredScale) {
+        const area = width * height * desiredScale * desiredScale;
+        if (area <= MAX_CANVAS_PIXELS) return desiredScale;
+        return Math.sqrt(MAX_CANVAS_PIXELS / Math.max(1, width * height));
+      }
+
+      function escapeHtml(str) {
+        return String(str).replace(/[&<>"']/g, (m) => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[m]));
+      }
+
+      // ==========================================================
+      // 5. 文件导入
+      // ==========================================================
+      async function handleFiles(fileList) {
+        const files = Array.from(fileList || []);
+        if (!files.length) return;
+
+        showProgress(`正在解析 0 / ${files.length} 个文件...`, 5);
+        let addedPages = 0;
+        let failedCount = 0;
+
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          const pct = Math.round(((i + 0.3) / files.length) * 100);
+          showProgress(`正在解析 (${i + 1}/${files.length}): ${file.name}`, pct);
+
+          try {
+            const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+            const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name);
+
+            if (isPdf) {
+              const arrayBuffer = await file.arrayBuffer();
+              const bytes = new Uint8Array(arrayBuffer);
+              const loadingTask = pdfjsLib.getDocument({ data: bytes.slice(0) });
+              const pdfjsDoc = await loadingTask.promise;
+
+              const sourceId = nextSourceId++;
+              sources.set(sourceId, {
+                id: sourceId,
+                type: 'pdf',
+                name: file.name,
+                bytes,
+                pdfjsDoc
+              });
+
+              for (let p = 1; p <= pdfjsDoc.numPages; p++) {
+                pages.push({
+                  uid: nextPageUid++,
+                  sourceId,
+                  type: 'pdf',
+                  pageNumber: p,
+                  rotation: 0,
+                  selected: false,
+                  splitAfter: false
+                });
+                addedPages++;
+              }
+            } else if (isImage) {
+              const blobUrl = URL.createObjectURL(file);
+              const dims = await loadImageDimensions(blobUrl);
+              const bytes = new Uint8Array(await file.arrayBuffer());
+
+              const sourceId = nextSourceId++;
+              sources.set(sourceId, {
+                id: sourceId,
+                type: 'image',
+                name: file.name,
+                bytes,
+                blobUrl,
+                mimeType: file.type || 'image/png',
+                imgWidth: dims.width,
+                imgHeight: dims.height
+              });
+
+              pages.push({
+                uid: nextPageUid++,
+                sourceId,
+                type: 'image',
+                rotation: 0,
+                selected: false,
+                splitAfter: false
+              });
+              addedPages++;
+            } else {
+              failedCount++;
+            }
+          } catch (err) {
+            console.error('导入失败:', file.name, err);
+            failedCount++;
+          }
+        }
+
+        hideProgress();
+        renderPageGrid();
+
+        if (addedPages > 0) {
+          showToast(`成功导入 ${addedPages} 页${failedCount ? `（${failedCount} 个文件不支持或加密跳过）` : ''}`);
+        } else {
+          showToast('未能导入有效页面，请确认文件未损坏且未设密码保护');
+        }
+      }
+
+      function loadImageDimensions(url) {
+        return new Promise((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+          img.onerror = reject;
+          img.src = url;
+        });
+      }
+
+      // ==========================================================
+      // 6. 缩略图懒加载与网格排序
+      // ==========================================================
+      const thumbObserver = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const card = entry.target;
+          if (card.dataset.thumbLoaded === '1' || card.dataset.thumbQueued === '1') continue;
+          card.dataset.thumbQueued = '1';
+          thumbQueue.push(card);
+          processThumbQueue();
+        }
+      }, { rootMargin: '240px 0px' });
+
+      async function processThumbQueue() {
+        if (activeThumbRenders >= MAX_CONCURRENT_THUMBS) return;
+        const card = thumbQueue.shift();
+        if (!card || !card.isConnected) {
+          if (thumbQueue.length) processThumbQueue();
+          return;
+        }
+        const uid = Number(card.dataset.uid);
+        const item = pages.find((p) => p.uid === uid);
+        if (!item) {
+          if (thumbQueue.length) processThumbQueue();
+          return;
+        }
+
+        activeThumbRenders++;
+        try {
+          await renderCardThumbnail(card, item);
+          card.dataset.thumbLoaded = '1';
+        } catch (err) {
+          console.warn('缩略图渲染失败:', err);
+        } finally {
+          card.dataset.thumbQueued = '0';
+          activeThumbRenders--;
+          if (thumbQueue.length) processThumbQueue();
+        }
+      }
+
+      async function renderCardThumbnail(card, item) {
+        const box = card.querySelector('.thumb-box');
+        if (!box) return;
+        const src = sources.get(item.sourceId);
+        if (!src) return;
+
+        box.querySelectorAll('canvas').forEach(releaseCanvas);
+        box.innerHTML = '';
+
+        if (item.type === 'image') {
+          const img = document.createElement('img');
+          img.src = src.blobUrl;
+          img.alt = src.name;
+          img.style.transform = `rotate(${item.rotation}deg)`;
+          box.appendChild(img);
+        } else {
+          const pdfPage = await src.pdfjsDoc.getPage(item.pageNumber);
+          const totalRot = (pdfPage.rotate + item.rotation) % 360;
+          const baseVp = pdfPage.getViewport({ scale: 1, rotation: totalRot });
+
+          const targetCssWidth = Math.max(150, box.clientWidth || 180);
+          let renderScale = (targetCssWidth / baseVp.width) * MAX_THUMB_DPR;
+          renderScale = clampScaleForCanvas(baseVp.width, baseVp.height, renderScale);
+
+          const vp = pdfPage.getViewport({ scale: renderScale, rotation: totalRot });
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.floor(vp.width));
+          canvas.height = Math.max(1, Math.floor(vp.height));
+
+          const ctx = canvas.getContext('2d', { alpha: false });
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+          await pdfPage.render({ canvasContext: ctx, viewport: vp }).promise;
+          box.appendChild(canvas);
+        }
+
+        if (item.rotation !== 0) {
+          const badge = document.createElement('span');
+          badge.className = 'rot-badge';
+          badge.textContent = `${item.rotation}°`;
+          box.appendChild(badge);
+        }
+      }
+
+      function updateStatsAndButtons() {
+        const total = pages.length;
+        const selectedCount = pages.filter((p) => p.selected).length;
+        statsSummary.textContent = `共 ${total} 页 · 已选 ${selectedCount} 页`;
+
+        const hasPages = total > 0;
+        emptyState.classList.toggle('hidden', hasPages);
+        previewPdfBtn.disabled = !hasPages;
+        exportBtn.disabled = !hasPages;
+        rotateSelectedBtn.disabled = selectedCount === 0;
+        deleteSelectedBtn.disabled = selectedCount === 0;
+
+        let cuts = 0;
+        for (let i = 0; i < pages.length - 1; i++) {
+          if (pages[i].splitAfter) cuts++;
+        }
+        splitLinesInfo.textContent = `当前拆分点：${cuts} 个（将导出 ${hasPages ? cuts + 1 : 0} 份 PDF）`;
+      }
+
+      function renderPageGrid() {
+        thumbQueue.length = 0;
+        pageGrid.querySelectorAll('.page-card').forEach((c) => {
+          thumbObserver.unobserve(c);
+          c.querySelectorAll('canvas').forEach(releaseCanvas);
+        });
+        pageGrid.innerHTML = '';
+
+        const frag = document.createDocumentFragment();
+        let splitSeq = 0;
+
+        pages.forEach((item, index) => {
+          const src = sources.get(item.sourceId);
+          const isLast = index === pages.length - 1;
+          if (isLast) item.splitAfter = false;
+          if (item.splitAfter) splitSeq++;
+
+          const card = document.createElement('div');
+          card.className = `page-card${item.selected ? ' selected' : ''}${item.splitAfter ? ' has-split' : ''}`;
+          card.dataset.uid = String(item.uid);
+
+          const metaText = item.type === 'pdf'
+            ? `${src.name} (第 ${item.pageNumber} 页)`
+            : src.name;
+
+          card.innerHTML = `
+            <div class="card-top">
+              <label class="card-index no-drag">
+                <input type="checkbox" class="select-cb" ${item.selected ? 'checked' : ''} />
+                <span>#${index + 1}</span>
+              </label>
+              <span class="card-type-tag">${item.type === 'pdf' ? 'PDF' : '图片'}</span>
+            </div>
+            <div class="thumb-box" title="按住拖拽可调整顺序">
+              <div class="thumb-placeholder">加载预览中...</div>
+            </div>
+            ${item.splitAfter ? `<div class="split-ribbon">✂️ 在此页后拆分（第 ${splitSeq} 刀）</div>` : ''}
+            <div class="card-meta" title="${escapeHtml(metaText)}">${escapeHtml(metaText)}</div>
+            <div class="card-actions no-drag">
+              <button class="card-btn act-rot-l" type="button" title="逆时针旋转 90°">↺</button>
+              <button class="card-btn act-rot-r" type="button" title="顺时针旋转 90°">↻</button>
+              <button class="card-btn act-preview" type="button" title="大图预览此页">👁</button>
+              <button class="card-btn act-split ${item.splitAfter ? 'active-split' : ''}" type="button" title="在此页后插入/取消拆分线" ${isLast ? 'disabled' : ''}>✂️</button>
+              <button class="card-btn del act-del" type="button" title="删除此页">✕</button>
+            </div>
+            <div class="card-move-row no-drag">
+              <button class="card-move-btn act-prev" type="button" ${index === 0 ? 'disabled' : ''}>← 前移</button>
+              <button class="card-move-btn act-next" type="button" ${isLast ? 'disabled' : ''}>后移 →</button>
+            </div>
+          `;
+
+          frag.appendChild(card);
+          thumbObserver.observe(card);
+        });
+
+        pageGrid.appendChild(frag);
+        updateStatsAndButtons();
+      }
+
+      if (window.Sortable) {
+        Sortable.create(pageGrid, {
+          animation: 160,
+          ghostClass: 'sortable-ghost',
+          handle: '.thumb-box',
+          filter: '.no-drag, button, input',
+          preventOnFilter: false,
+          delay: 180,
+          delayOnTouchOnly: true,
+          touchStartThreshold: 6,
+          onEnd(evt) {
+            if (evt.oldIndex === evt.newIndex) return;
+            const [moved] = pages.splice(evt.oldIndex, 1);
+            pages.splice(evt.newIndex, 0, moved);
+            syncCardIndicesWithoutFullRerender();
+          }
+        });
+      }
+
+      function syncCardIndicesWithoutFullRerender() {
+        const cards = Array.from(pageGrid.querySelectorAll('.page-card'));
+        let splitSeq = 0;
+        cards.forEach((card, idx) => {
+          const uid = Number(card.dataset.uid);
+          const item = pages.find((p) => p.uid === uid);
+          const isLast = idx === pages.length - 1;
+          if (!item) return;
+
+          if (isLast && item.splitAfter) {
+            item.splitAfter = false;
+            card.classList.remove('has-split');
+            const rib = card.querySelector('.split-ribbon');
+            if (rib) rib.remove();
+          }
+          if (item.splitAfter) {
+            splitSeq++;
+            const rib = card.querySelector('.split-ribbon');
+            if (rib) rib.textContent = `✂️ 在此页后拆分（第 ${splitSeq} 刀）`;
+          }
+
+          const numSpan = card.querySelector('.card-index span');
+          if (numSpan) numSpan.textContent = `#${idx + 1}`;
+
+          const splitBtn = card.querySelector('.act-split');
+          if (splitBtn) {
+            splitBtn.disabled = isLast;
+            splitBtn.classList.toggle('active-split', item.splitAfter);
+          }
+          const prevBtn = card.querySelector('.act-prev');
+          const nextBtn = card.querySelector('.act-next');
+          if (prevBtn) prevBtn.disabled = idx === 0;
+          if (nextBtn) nextBtn.disabled = isLast;
+        });
+        updateStatsAndButtons();
+      }
+
+      pageGrid.addEventListener('click', (e) => {
+        const card = e.target.closest('.page-card');
+        if (!card) return;
+        const uid = Number(card.dataset.uid);
+        const idx = pages.findIndex((p) => p.uid === uid);
+        if (idx === -1) return;
+        const item = pages[idx];
+
+        if (e.target.closest('.act-rot-l')) {
+          item.rotation = (item.rotation + 270) % 360;
+          renderCardThumbnail(card, item);
+          return;
+        }
+        if (e.target.closest('.act-rot-r')) {
+          item.rotation = (item.rotation + 90) % 360;
+          renderCardThumbnail(card, item);
+          return;
+        }
+        if (e.target.closest('.act-preview')) {
+          openSinglePagePreview(idx);
+          return;
+        }
+        if (e.target.closest('.act-split')) {
+          if (idx === pages.length - 1) return;
+          item.splitAfter = !item.splitAfter;
+          renderPageGrid();
+          return;
+        }
+        if (e.target.closest('.act-del')) {
+          pages.splice(idx, 1);
+          cleanupUnusedSources();
+          renderPageGrid();
+          return;
+        }
+        if (e.target.closest('.act-prev') && idx > 0) {
+          [pages[idx - 1], pages[idx]] = [pages[idx], pages[idx - 1]];
+          renderPageGrid();
+          return;
+        }
+        if (e.target.closest('.act-next') && idx < pages.length - 1) {
+          [pages[idx + 1], pages[idx]] = [pages[idx], pages[idx + 1]];
+          renderPageGrid();
+          return;
+        }
+      });
+
+      pageGrid.addEventListener('change', (e) => {
+        if (!e.target.classList.contains('select-cb')) return;
+        const card = e.target.closest('.page-card');
+        const uid = Number(card.dataset.uid);
+        const item = pages.find((p) => p.uid === uid);
+        if (!item) return;
+        item.selected = e.target.checked;
+        card.classList.toggle('selected', item.selected);
+        updateStatsAndButtons();
+      });
+
+      function cleanupUnusedSources() {
+        const usedIds = new Set(pages.map((p) => p.sourceId));
+        for (const [id, src] of sources.entries()) {
+          if (!usedIds.has(id)) {
+            if (src.blobUrl) URL.revokeObjectURL(src.blobUrl);
+            if (src.pdfjsDoc) src.pdfjsDoc.destroy();
+            sources.delete(id);
+          }
+        }
+      }
+
+      // ==========================================================
+      // 7. PDF 生成、拆分与图片导出
+      // ==========================================================
+      async function imageSourceToEmbeddable(src) {
+        if (src.mimeType === 'image/jpeg' || src.mimeType === 'image/jpg') {
+          return { format: 'jpg', bytes: src.bytes };
+        }
+        if (src.mimeType === 'image/png') {
+          return { format: 'png', bytes: src.bytes };
+        }
+        const img = await new Promise((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = reject;
+          el.src = src.blobUrl;
+        });
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const pngBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+        const bytes = new Uint8Array(await pngBlob.arrayBuffer());
+        releaseCanvas(canvas);
+        return { format: 'png', bytes };
+      }
+
+      async function buildPdfFromPageList(targetPages, onStepProgress) {
+        const outDoc = await PDFLib.PDFDocument.create();
+        const loadedPdfCache = new Map();
+
+        const addPageNums = pageNumToggle.checked;
+        const numPos = pageNumPos.value;
+        const numStart = Math.max(1, parseInt(pageNumStart.value, 10) || 1);
+        const numSize = Math.max(8, Math.min(28, parseInt(pageNumSize.value, 10) || 11));
+        const fitA4 = imgPageSize.value === 'a4';
+
+        let helveticaFont = null;
+        if (addPageNums) {
+          helveticaFont = await outDoc.embedFont(PDFLib.StandardFonts.Helvetica);
+        }
+
+        for (let i = 0; i < targetPages.length; i++) {
+          const item = targetPages[i];
+          const src = sources.get(item.sourceId);
+          if (!src) continue;
+          if (onStepProgress) onStepProgress(i + 1, targetPages.length);
+
+          let addedPage;
+          if (item.type === 'pdf') {
+            let srcDoc = loadedPdfCache.get(src.id);
+            if (!srcDoc) {
+              srcDoc = await PDFLib.PDFDocument.load(src.bytes, { ignoreEncryption: true });
+              loadedPdfCache.set(src.id, srcDoc);
+            }
+            const [copied] = await outDoc.copyPages(srcDoc, [item.pageNumber - 1]);
+            const existingAngle = copied.getRotation().angle || 0;
+            copied.setRotation(PDFLib.degrees((existingAngle + item.rotation) % 360));
+            addedPage = outDoc.addPage(copied);
+          } else {
+            const imgData = await imageSourceToEmbeddable(src);
+            const embedded = imgData.format === 'jpg'
+              ? await outDoc.embedJpg(imgData.bytes)
+              : await outDoc.embedPng(imgData.bytes);
+            const iw = embedded.width;
+            const ih = embedded.height;
+
+            if (fitA4) {
+              const isLandscape = iw > ih;
+              const pageW = isLandscape ? 841.89 : 595.28;
+              const pageH = isLandscape ? 595.28 : 841.89;
+              const margin = 24;
+              const scale = Math.min((pageW - margin * 2) / iw, (pageH - margin * 2) / ih);
+              const drawW = iw * scale;
+              const drawH = ih * scale;
+              addedPage = outDoc.addPage([pageW, pageH]);
+              addedPage.drawImage(embedded, {
+                x: (pageW - drawW) / 2,
+                y: (pageH - drawH) / 2,
+                width: drawW,
+                height: drawH
+              });
+            } else {
+              addedPage = outDoc.addPage([iw, ih]);
+              addedPage.drawImage(embedded, { x: 0, y: 0, width: iw, height: ih });
+            }
+
+            if (item.rotation !== 0) {
+              addedPage.setRotation(PDFLib.degrees(item.rotation));
+            }
+          }
+
+          if (addPageNums && helveticaFont && addedPage) {
+            const label = `${numStart + i} / ${numStart + targetPages.length - 1}`;
+            const { width, height } = addedPage.getSize();
+            const textWidth = helveticaFont.widthOfTextAtSize(label, numSize);
+            const margin = 22;
+
+            let x = (width - textWidth) / 2;
+            let y = margin;
+            if (numPos === 'bottom-right') {
+              x = Math.max(margin, width - textWidth - margin);
+            } else if (numPos === 'top-right') {
+              x = Math.max(margin, width - textWidth - margin);
+              y = Math.max(margin, height - margin - numSize);
+            }
+
+            addedPage.drawText(label, {
+              x,
+              y,
+              size: numSize,
+              font: helveticaFont,
+              color: PDFLib.rgb(0.28, 0.33, 0.41)
+            });
+          }
+        }
+
+        return await outDoc.save();
+      }
+
+      function parseRangeSegments(rangeStr, totalPages) {
+        const parts = rangeStr.split(/[,，;\n]+/).map((s) => s.trim()).filter(Boolean);
+        if (!parts.length) throw new Error('请输入有效的页码范围，例如 1-3, 4-end');
+
+        const segments = [];
+        for (const part of parts) {
+          const match = part.match(/^(\d+)\s*(?:-\s*(\d+|end))?$/i);
+          if (!match) throw new Error(`页码范围格式错误：“${part}”`);
+          const start = parseInt(match[1], 10);
+          const end = match[2] ? (/^end$/i.test(match[2]) ? totalPages : parseInt(match[2], 10)) : start;
+          if (start < 1 || end < 1 || start > totalPages || end > totalPages || start > end) {
+            throw new Error(`页码超出范围：“${part}”（当前共 ${totalPages} 页）`);
+          }
+          segments.push({ label: `${start}-${end}`, items: pages.slice(start - 1, end) });
+        }
+        return segments;
+      }
+
+      async function runExport() {
+        if (!pages.length) return;
+        const mode = getCurrentExportMode();
+        const baseName = getSanitizedBaseName();
+
+        try {
+          if (mode === 'merge') {
+            showProgress('正在合并生成 PDF...', 10);
+            const bytes = await buildPdfFromPageList(pages, (cur, total) => {
+              showProgress(`正在写入第 ${cur} / ${total} 页...`, Math.round((cur / total) * 90));
+            });
+            safeDownloadBlob(new Blob([bytes], { type: 'application/pdf' }), `${baseName}.pdf`);
+            hideProgress();
+            showToast(`已导出 ${baseName}.pdf（共 ${pages.length} 页）`);
+            return;
+          }
+
+          if (mode === 'split-lines') {
+            const segments = [];
+            let current = [];
+            pages.forEach((p, idx) => {
+              current.push(p);
+              if (p.splitAfter && idx < pages.length - 1) {
+                segments.push(current);
+                current = [];
+              }
+            });
+            if (current.length) segments.push(current);
+
+            if (segments.length === 1) {
+              showProgress('未设置拆分线，正在导出单个 PDF...', 15);
+              const bytes = await buildPdfFromPageList(segments[0]);
+              safeDownloadBlob(new Blob([bytes], { type: 'application/pdf' }), `${baseName}.pdf`);
+              hideProgress();
+              showToast('未检测到拆分线，已导出完整单份 PDF');
+              return;
+            }
+
+            await exportSegmentsAsZip(
+              segments.map((seg, i) => ({ name: `${baseName}_分段${String(i + 1).padStart(2, '0')}.pdf`, items: seg })),
+              `${baseName}_按拆分线.zip`
+            );
+            return;
+          }
+
+          if (mode === 'split-range') {
+            const segments = parseRangeSegments(splitRangeInput.value, pages.length);
+            await exportSegmentsAsZip(
+              segments.map((seg, i) => ({ name: `${baseName}_${String(i + 1).padStart(2, '0')}_P${seg.label}.pdf`, items: seg.items })),
+              `${baseName}_按范围拆分.zip`
+            );
+            return;
+          }
+
+          if (mode === 'split-every') {
+            const step = Math.max(1, parseInt(splitEveryInput.value, 10) || 1);
+            const segments = [];
+            for (let i = 0; i < pages.length; i += step) {
+              const slice = pages.slice(i, i + step);
+              segments.push({ name: `${baseName}_P${i + 1}-P${i + slice.length}.pdf`, items: slice });
+            }
+            await exportSegmentsAsZip(segments, `${baseName}_每${step}页拆分.zip`);
+            return;
+          }
+
+          if (mode === 'to-images') {
+            await exportPagesAsImagesZip(baseName);
+          }
+        } catch (err) {
+          hideProgress();
+          console.error(err);
+          showToast(err.message || '导出过程中发生错误', 3800);
+        }
+      }
+
+      async function exportSegmentsAsZip(segmentDefs, zipFilename) {
+        const zip = new JSZip();
+        for (let i = 0; i < segmentDefs.length; i++) {
+          const seg = segmentDefs[i];
+          showProgress(`正在生成第 ${i + 1} / ${segmentDefs.length} 份 PDF...`, Math.round((i / segmentDefs.length) * 85));
+          const pdfBytes = await buildPdfFromPageList(seg.items);
+          zip.file(seg.name, pdfBytes);
+        }
+        showProgress('正在压缩 ZIP 文件...', 92);
+        const zipBlob = await zip.generateAsync({ type: 'blob' });
+        safeDownloadBlob(zipBlob, zipFilename);
+        hideProgress();
+        showToast(`已导出 ${segmentDefs.length} 份 PDF 到 ${zipFilename}`);
+      }
+
+      async function exportPagesAsImagesZip(baseName) {
+        const mime = imgFormatSelect.value;
+        const ext = mime === 'image/jpeg' ? 'jpg' : 'png';
+        const scale = parseFloat(imgScaleSelect.value) || 2;
+        const targetPages = pages.some((p) => p.selected) ? pages.filter((p) => p.selected) : pages;
+        const zip = new JSZip();
+
+        for (let i = 0; i < targetPages.length; i++) {
+          const item = targetPages[i];
+          const src = sources.get(item.sourceId);
+          showProgress(`正在渲染图片 ${i + 1} / ${targetPages.length}...`, Math.round((i / targetPages.length) * 88));
+
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d', { alpha: false });
+
+          if (item.type === 'pdf') {
+            const pdfPage = await src.pdfjsDoc.getPage(item.pageNumber);
+            const totalRot = (pdfPage.rotate + item.rotation) % 360;
+            const baseVp = pdfPage.getViewport({ scale: 1, rotation: totalRot });
+            const safeScale = clampScaleForCanvas(baseVp.width, baseVp.height, scale);
+            const vp = pdfPage.getViewport({ scale: safeScale, rotation: totalRot });
+            canvas.width = Math.floor(vp.width);
+            canvas.height = Math.floor(vp.height);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            await pdfPage.render({ canvasContext: ctx, viewport: vp }).promise;
+          } else {
+            const img = await new Promise((resolve, reject) => {
+              const el = new Image();
+              el.onload = () => resolve(el);
+              el.onerror = reject;
+              el.src = src.blobUrl;
+            });
+            const rad = (item.rotation * Math.PI) / 180;
+            const swap = item.rotation === 90 || item.rotation === 270;
+            canvas.width = swap ? img.naturalHeight : img.naturalWidth;
+            canvas.height = swap ? img.naturalWidth : img.naturalHeight;
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.translate(canvas.width / 2, canvas.height / 2);
+            ctx.rotate(rad);
+            ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+          }
+
+          const blob = await new Promise((resolve) => canvas.toBlob(resolve, mime, 0.92));
+          zip.file(`${baseName}_${String(i + 1).padStart(3, '0')}.${ext}`, blob);
+          releaseCanvas(canvas);
+        }
+
+        showProgress('正在打包图片 ZIP...', 94);
+        const zipBlob = await zip.generateAsync({ type: 'blob' });
+        safeDownloadBlob(zipBlob, `${baseName}_图片.zip`);
+        hideProgress();
+        showToast(`已导出 ${targetPages.length} 张 ${ext.toUpperCase()} 图片`);
+      }
+
+      // ==========================================================
+      // 8. v4 全平台 Canvas 懒加载滚动预览器
+      // ==========================================================
+      async function openMergedPdfPreview() {
+        if (!pages.length) return;
+        try {
+          showProgress('正在构建预览文档...', 15);
+          const bytes = await buildPdfFromPageList(pages, (cur, total) => {
+            showProgress(`正在合成第 ${cur} / ${total} 页...`, Math.round((cur / total) * 85));
+          });
+          hideProgress();
+          await openCanvasPdfViewer(bytes, '最终 PDF 滚动预览（Canvas 引擎）', true);
+        } catch (err) {
+          hideProgress();
+          showToast('生成预览失败：' + (err.message || '未知错误'));
+        }
+      }
+
+      async function openSinglePagePreview(pageIndex) {
+        try {
+          showProgress('正在加载单页预览...', 35);
+          const bytes = await buildPdfFromPageList([pages[pageIndex]]);
+          hideProgress();
+          await openCanvasPdfViewer(bytes, `第 #${pageIndex + 1} 页大图预览`, false);
+        } catch (err) {
+          hideProgress();
+          showToast('预览加载失败');
+        }
+      }
+
+      async function openCanvasPdfViewer(pdfBytes, title, allowDownload) {
+        closeCanvasPdfViewer(false);
+
+        previewPdfBytes = pdfBytes;
+        previewTitle.textContent = title;
+        previewDownloadBtn.classList.toggle('hidden', !allowDownload);
+
+        previewPdfDoc = await pdfjsLib.getDocument({ data: pdfBytes.slice(0) }).promise;
+        previewPageIndicator.textContent = `共 ${previewPdfDoc.numPages} 页`;
+
+        previewModal.classList.remove('hidden');
+        document.body.style.overflow = 'hidden';
+
+        await buildPreviewSlots();
+      }
+
+      async function buildPreviewSlots() {
+        if (!previewPdfDoc) return;
+        const myToken = ++previewRenderToken;
+
+        if (previewObserver) {
+          previewObserver.disconnect();
+          previewObserver = null;
+        }
+        previewScrollContainer.querySelectorAll('canvas').forEach(releaseCanvas);
+        previewScrollContainer.innerHTML = '';
+
+        const zoomFactor = parseFloat(previewZoomSelect.value) || 1.35;
+        const maxSlotWidth = Math.min(window.innerWidth - 24, Math.round(680 * zoomFactor));
+
+        const firstPage = await previewPdfDoc.getPage(1);
+        const firstVp = firstPage.getViewport({ scale: 1 });
+        const defaultRatio = firstVp.height / firstVp.width;
+
+        const frag = document.createDocumentFragment();
+        for (let p = 1; p <= previewPdfDoc.numPages; p++) {
+          const slot = document.createElement('div');
+          slot.className = 'preview-page-slot';
+          slot.dataset.pageNum = String(p);
+          slot.dataset.rendered = '0';
+          slot.style.maxWidth = `${maxSlotWidth}px`;
+          slot.style.minHeight = `${Math.round(maxSlotWidth * defaultRatio)}px`;
+          slot.innerHTML = `
+            <div style="color:#94a3b8;font-size:13px;padding:30px;">第 ${p} 页加载中...</div>
+            <span class="preview-page-label">第 ${p} / ${previewPdfDoc.numPages} 页</span>
+          `;
+          frag.appendChild(slot);
+        }
+        previewScrollContainer.appendChild(frag);
+
+        const shouldRecycleOffscreen = previewPdfDoc.numPages > 12;
+
+        previewObserver = new IntersectionObserver((entries) => {
+          if (myToken !== previewRenderToken || !previewPdfDoc) return;
+
+          for (const entry of entries) {
+            const slot = entry.target;
+            const pageNum = Number(slot.dataset.pageNum);
+
+            if (entry.isIntersecting) {
+              if (slot.dataset.rendered === '0') {
+                slot.dataset.rendered = 'loading';
+                renderPreviewPageSlot(slot, pageNum, maxSlotWidth, myToken);
+              }
+            } else if (shouldRecycleOffscreen && slot.dataset.rendered === '1') {
+              const canvas = slot.querySelector('canvas');
+              if (canvas) {
+                slot.style.minHeight = `${slot.offsetHeight}px`;
+                releaseCanvas(canvas);
+                canvas.remove();
+                slot.dataset.rendered = '0';
+              }
+            }
+          }
+        }, {
+          root: previewScrollContainer,
+          rootMargin: '700px 0px'
+        });
+
+        previewScrollContainer.querySelectorAll('.preview-page-slot').forEach((s) => {
+          previewObserver.observe(s);
+        });
+      }
+
+      async function renderPreviewPageSlot(slot, pageNum, maxSlotWidth, token) {
+        if (token !== previewRenderToken || !previewPdfDoc) return;
+        try {
+          const page = await previewPdfDoc.getPage(pageNum);
+          if (token !== previewRenderToken) return;
+
+          const baseVp = page.getViewport({ scale: 1 });
+          const cssWidth = Math.min(maxSlotWidth, slot.clientWidth || maxSlotWidth);
+          const cssHeight = Math.round(cssWidth * (baseVp.height / baseVp.width));
+          slot.style.minHeight = `${cssHeight}px`;
+
+          let renderScale = (cssWidth / baseVp.width) * MAX_PREVIEW_DPR;
+          renderScale = clampScaleForCanvas(baseVp.width, baseVp.height, renderScale);
+
+          const vp = page.getViewport({ scale: renderScale });
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.floor(vp.width));
+          canvas.height = Math.max(1, Math.floor(vp.height));
+
+          const ctx = canvas.getContext('2d', { alpha: false });
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+          await page.render({ canvasContext: ctx, viewport: vp }).promise;
+          if (token !== previewRenderToken) {
+            releaseCanvas(canvas);
+            return;
+          }
+
+          slot.innerHTML = '';
+          slot.appendChild(canvas);
+          const lbl = document.createElement('span');
+          lbl.className = 'preview-page-label';
+          lbl.textContent = `第 ${pageNum} / ${previewPdfDoc.numPages} 页`;
+          slot.appendChild(lbl);
+          slot.dataset.rendered = '1';
+        } catch (err) {
+          console.warn('预览页渲染失败:', pageNum, err);
+          slot.dataset.rendered = '0';
+        }
+      }
+
+      function closeCanvasPdfViewer(hideModal = true) {
+        previewRenderToken++;
+        if (previewObserver) {
+          previewObserver.disconnect();
+          previewObserver = null;
+        }
+        previewScrollContainer.querySelectorAll('canvas').forEach(releaseCanvas);
+        previewScrollContainer.innerHTML = '';
+
+        if (previewPdfDoc) {
+          previewPdfDoc.destroy();
+          previewPdfDoc = null;
+        }
+        previewPdfBytes = null;
+
+        if (hideModal) {
+          previewModal.classList.add('hidden');
+          document.body.style.overflow = '';
+        }
+      }
+
+      // ==========================================================
+      // 9. 事件绑定与初始化
+      // ==========================================================
+      dropZone.addEventListener('click', () => fileInput.click());
+      dropZone.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          fileInput.click();
+        }
+      });
+      addMoreBtn.addEventListener('click', () => fileInput.click());
+
+      fileInput.addEventListener('change', (e) => {
+        handleFiles(e.target.files);
+        fileInput.value = '';
+      });
+
+      dropZone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropZone.classList.add('drag-over');
+      });
+      dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+      dropZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropZone.classList.remove('drag-over');
+        handleFiles(e.dataTransfer.files);
+      });
+
+      window.addEventListener('paste', (e) => {
+        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+        const items = Array.from(e.clipboardData?.items || []);
+        const imageFiles = items
+          .filter((it) => it.type.startsWith('image/'))
+          .map((it) => it.getAsFile())
+          .filter(Boolean);
+        if (imageFiles.length) handleFiles(imageFiles);
+      });
+
+      selectAllBtn.addEventListener('click', () => {
+        if (!pages.length) return;
+        const allSelected = pages.every((p) => p.selected);
+        pages.forEach((p) => { p.selected = !allSelected; });
+        renderPageGrid();
+      });
+
+      invertSelectBtn.addEventListener('click', () => {
+        pages.forEach((p) => { p.selected = !p.selected; });
+        renderPageGrid();
+      });
+
+      rotateSelectedBtn.addEventListener('click', () => {
+        const selected = pages.filter((p) => p.selected);
+        if (!selected.length) return;
+        selected.forEach((p) => { p.rotation = (p.rotation + 90) % 360; });
+        renderPageGrid();
+      });
+
+      deleteSelectedBtn.addEventListener('click', () => {
+        const count = pages.filter((p) => p.selected).length;
+        if (!count) return;
+        pages = pages.filter((p) => !p.selected);
+        cleanupUnusedSources();
+        renderPageGrid();
+        showToast(`已删除 ${count} 页`);
+      });
+
+      sortNameBtn.addEventListener('click', () => {
+        if (pages.length < 2) return;
+        pages.sort((a, b) => {
+          const sa = sources.get(a.sourceId);
+          const sb = sources.get(b.sourceId);
+          const cmp = sa.name.localeCompare(sb.name, 'zh-CN', { numeric: true });
+          if (cmp !== 0) return cmp;
+          return (a.pageNumber || 0) - (b.pageNumber || 0);
+        });
+        renderPageGrid();
+        showToast('已按文件名自然排序');
+      });
+
+      clearAllBtn.addEventListener('click', () => {
+        if (!pages.length) return;
+        if (!confirm('确定要清空当前所有页面吗？')) return;
+        pages = [];
+        cleanupUnusedSources();
+        renderPageGrid();
+        showToast('已清空工作区');
+      });
+
+      document.getElementById('exportModeGroup').addEventListener('change', syncExportModeUI);
+      pageNumToggle.addEventListener('change', () => {
+        pageNumOptions.classList.toggle('hidden', !pageNumToggle.checked);
+      });
+
+      previewPdfBtn.addEventListener('click', openMergedPdfPreview);
+      exportBtn.addEventListener('click', runExport);
+
+      previewZoomSelect.addEventListener('change', () => buildPreviewSlots());
+      closePreviewBtn.addEventListener('click', () => closeCanvasPdfViewer(true));
+      previewDownloadBtn.addEventListener('click', () => {
+        if (!previewPdfBytes) return;
+        const baseName = getSanitizedBaseName();
+        safeDownloadBlob(new Blob([previewPdfBytes], { type: 'application/pdf' }), `${baseName}.pdf`);
+        showToast(`已下载 ${baseName}.pdf`);
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !previewModal.classList.contains('hidden')) {
+          closeCanvasPdfViewer(true);
+        }
+      });
+
+      // 初始化：解析快捷方式参数并注册 Service Worker
+      applyShortcutParams();
+      registerServiceWorker();
+    })();
+  </script>
+</body>
+</html>
